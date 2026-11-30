@@ -1,0 +1,845 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BharatIQ — Indian Equity Analytics</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <style>
+    body {
+      background:
+        radial-gradient(circle at 15% 10%, rgba(16, 185, 129, 0.10), transparent 40%),
+        radial-gradient(circle at 85% 0%, rgba(56, 189, 248, 0.08), transparent 35%),
+        #020617;
+    }
+  </style>
+</head>
+<body class="text-slate-100 min-h-screen font-sans antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
+  <!-- Top Navbar -->
+  <header class="border-b border-slate-800/80 bg-slate-950/75 backdrop-blur-md sticky top-0 z-20">
+    <div class="max-w-6xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="h-8 w-8 rounded-lg bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center text-slate-950 font-black text-sm shadow-lg shadow-emerald-500/20">
+          BI
+        </div>
+        <div>
+          <span class="text-lg font-bold tracking-tight text-white">BharatIQ</span>
+          <span class="hidden sm:inline-block ml-2 text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-300">
+            NSE/BSE Analytics • FastAPI + PG + Redis
+          </span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2.5 text-xs sm:text-sm">
+        <span id="authStatus" class="px-2.5 py-1 rounded-full bg-slate-900 border border-slate-800 text-slate-400">
+          Not signed in
+        </span>
+        <button id="logoutBtn" onclick="logout()" class="hidden px-3 py-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-slate-200 transition">
+          Logout
+        </button>
+        <a href="/docs" target="_blank" class="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 font-medium transition">
+          API Docs ↗
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Navigation Tabs -->
+  <nav class="max-w-6xl mx-auto px-4 sm:px-6 pt-5 flex gap-1.5 overflow-x-auto border-b border-slate-800/80">
+    <button onclick="switchTab('companies')" id="tab-companies" class="tab-btn whitespace-nowrap px-4 py-2.5 text-sm font-medium rounded-t-lg border-b-2 border-emerald-400 text-emerald-300 bg-emerald-500/5 transition">
+      Companies & Financials
+    </button>
+    <button onclick="switchTab('compare')" id="tab-compare" class="tab-btn whitespace-nowrap px-4 py-2.5 text-sm font-medium rounded-t-lg border-b-2 border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900/50 transition">
+      Peer Comparison
+    </button>
+    <button onclick="switchTab('analyst')" id="tab-analyst" class="tab-btn whitespace-nowrap px-4 py-2.5 text-sm font-medium rounded-t-lg border-b-2 border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900/50 transition">
+      AI Analyst (RAG)
+    </button>
+    <button onclick="switchTab('watchlist')" id="tab-watchlist" class="tab-btn whitespace-nowrap px-4 py-2.5 text-sm font-medium rounded-t-lg border-b-2 border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900/50 transition">
+      Auth & Watchlist
+    </button>
+  </nav>
+
+  <main class="max-w-6xl mx-auto px-4 sm:px-6 py-7">
+    <!-- TAB 1: COMPANIES & FINANCIALS -->
+    <section id="panel-companies" class="tab-panel space-y-6">
+      <div class="flex flex-col sm:flex-row gap-2.5">
+        <input id="companySearch" type="text" placeholder="Search ticker, ISIN, or name (e.g. TCS, HDFCBANK, INFY, RELIANCE)..."
+          onkeydown="if(event.key==='Enter') loadCompanies()"
+          class="flex-1 bg-slate-900/80 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400/70 transition" />
+        <button onclick="loadCompanies()" class="px-5 py-2.5 bg-gradient-to-r from-emerald-400 to-teal-400 hover:from-emerald-300 hover:to-teal-300 text-slate-950 font-semibold rounded-xl text-sm shadow-md shadow-emerald-500/15 transition">
+          Search
+        </button>
+      </div>
+
+      <div id="companyGrid" class="grid grid-cols-1 md:grid-cols-3 gap-4"></div>
+
+      <div id="financialsBox" class="hidden bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-6 shadow-xl">
+        <div class="flex items-start justify-between gap-4 border-b border-slate-800/80 pb-4">
+          <div>
+            <h2 id="finTitle" class="text-xl font-bold text-white tracking-tight"></h2>
+            <p id="finDomain" class="text-xs font-semibold text-emerald-400 uppercase tracking-wider mt-1"></p>
+          </div>
+          <button onclick="document.getElementById('financialsBox').classList.add('hidden')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 transition">
+            Close ✕
+          </button>
+        </div>
+
+        <!-- Year-by-Year Comparison Graph -->
+        <div class="bg-slate-950/90 border border-slate-800/90 rounded-2xl p-4 sm:p-5 space-y-3">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-semibold text-white">Year-by-Year Financial Trend</h3>
+              <p id="chartSubtitle" class="text-xs text-slate-400">Multi-year comparison across fiscal years (₹ Crore)</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <label for="chartMetricSelect" class="text-xs text-slate-400">Metric:</label>
+              <select id="chartMetricSelect" onchange="renderFinancialChart()"
+                class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-400">
+              </select>
+            </div>
+          </div>
+          <div class="h-64 sm:h-72 relative">
+            <canvas id="financialsChart"></canvas>
+          </div>
+        </div>
+
+        <div id="finContent" class="space-y-4"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: PEER COMPARISON (ACTUAL INR VALUES + DROPDOWNS) -->
+    <section id="panel-compare" class="tab-panel hidden space-y-5">
+      <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5 shadow-xl">
+        <div class="flex items-center justify-between flex-wrap gap-2">
+          <div>
+            <h2 class="text-lg font-bold text-white">Compare Sector Peers (Actual ₹ Crore)</h2>
+            <p class="text-xs text-slate-400 mt-0.5">Select any two companies from the same accounting domain to compare actual rupee figures</p>
+          </div>
+          <span class="text-xs px-2.5 py-1 rounded-full bg-sky-500/10 border border-sky-500/20 text-sky-300">Redis TTL Cached</span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+          <div class="md:col-span-5">
+            <label for="compareCompany1" class="block text-xs font-medium text-slate-400 mb-1.5">First Company</label>
+            <select id="compareCompany1"
+              class="w-full bg-slate-950/90 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-400/70">
+            </select>
+          </div>
+
+          <div class="md:col-span-5">
+            <label for="compareCompany2" class="block text-xs font-medium text-slate-400 mb-1.5">Second Company</label>
+            <select id="compareCompany2"
+              class="w-full bg-slate-950/90 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-400/70">
+            </select>
+          </div>
+
+          <div class="md:col-span-2">
+            <button onclick="runComparison()" class="w-full px-4 py-2.5 bg-gradient-to-r from-emerald-400 to-teal-400 hover:from-emerald-300 hover:to-teal-300 text-slate-950 font-semibold rounded-xl text-sm transition">
+              Compare
+            </button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <span class="text-slate-500">Quick pairs:</span>
+          <button onclick="selectComparisonPair('TCS', 'INFY')"
+            class="px-3 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-700/70 text-slate-200 transition">
+            TCS vs Infosys (IT)
+          </button>
+          <button onclick="selectComparisonPair('HDFCBANK', 'ICICIBANK')"
+            class="px-3 py-1 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-700/70 text-slate-200 transition">
+            HDFC Bank vs ICICI Bank (Banking)
+          </button>
+        </div>
+
+        <div id="compareResult" class="text-sm text-slate-300 pt-1"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: AI ANALYST -->
+    <section id="panel-analyst" class="tab-panel hidden space-y-5">
+      <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5 shadow-xl">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800/80 pb-4">
+          <div>
+            <div class="flex items-center gap-2">
+              <h2 class="text-lg font-bold text-white">BharatIQ AI Financial Analyst</h2>
+              <span class="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-medium">
+                Structured RAG • SEBI Guardrails
+              </span>
+            </div>
+            <p class="text-xs text-slate-400 mt-1">
+              Grounds every answer in verified company filings (₹ Crore & key ratios) while blocking buy/sell calls or price targets.
+            </p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+          <div class="md:col-span-4">
+            <label for="analystTicker" class="block text-xs font-medium text-slate-400 mb-1.5">Select Company</label>
+            <select id="analystTicker" onchange="loadAnalystSnapshot()"
+              class="w-full bg-slate-950/90 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-400/70">
+            </select>
+          </div>
+
+          <div class="md:col-span-8">
+            <label for="analystQuestion" class="block text-xs font-medium text-slate-400 mb-1.5">Your Research Question</label>
+            <input id="analystQuestion" type="text" value="What is equity and how does it relate to this company?"
+              onkeydown="if(event.key==='Enter') askAnalyst()"
+              placeholder="Ask about financial concepts, balance sheet figures, or YoY performance..."
+              class="w-full bg-slate-950/90 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-400/70" />
+          </div>
+        </div>
+
+        <!-- Quick Prompts -->
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <span class="text-slate-500">Suggested prompts:</span>
+          <button onclick="setAnalystPrompt('What is equity and how does it relate to this company?')"
+            class="px-3 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700/70 text-slate-200 transition">
+            Explain Equity & Base
+          </button>
+          <button onclick="setAnalystPrompt('Summarize the latest fiscal year revenue, profit, and key balance sheet figures in INR Crore.')"
+            class="px-3 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700/70 text-slate-200 transition">
+            Latest ₹ Crore Summary
+          </button>
+          <button onclick="setAnalystPrompt('How has performance changed year-over-year across the available fiscal years?')"
+            class="px-3 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700/70 text-slate-200 transition">
+            Multi-Year Trend
+          </button>
+        </div>
+
+        <div class="flex flex-wrap gap-2.5">
+          <button onclick="askAnalyst()" class="px-4 py-2.5 bg-gradient-to-r from-emerald-400 to-teal-400 hover:from-emerald-300 hover:to-teal-300 text-slate-950 font-semibold rounded-xl text-sm transition">
+            Ask Analyst
+          </button>
+          <button onclick="document.getElementById('analystQuestion').value='Should I buy this stock today?'; askAnalyst();"
+            class="px-3.5 py-2.5 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 rounded-xl text-xs font-medium transition">
+            Test SEBI Guardrail
+          </button>
+        </div>
+
+        <!-- Verified Context Snapshot -->
+        <div id="analystSnapshot" class="bg-slate-950/75 border border-slate-800/90 rounded-xl p-4 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold uppercase tracking-wider text-sky-300">Verified Filing Context Snapshot</span>
+            <span id="analystMetaBadge" class="text-[11px] font-mono text-slate-400"></span>
+          </div>
+          <div id="analystSnapshotGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+            <span class="text-slate-500">Loading verified company figures...</span>
+          </div>
+        </div>
+
+        <!-- AI Response Box -->
+        <div id="analystResult" class="hidden bg-slate-950/95 border border-emerald-500/20 rounded-xl p-5 space-y-3 shadow-inner"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: AUTH & WATCHLIST -->
+    <section id="panel-watchlist" class="tab-panel hidden grid grid-cols-1 md:grid-cols-2 gap-6">
+      <div class="bg-slate-900/75 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
+        <h2 class="text-base font-semibold text-white">Account (Argon2 + JWT)</h2>
+        <input id="authName" type="text" placeholder="Full Name (for Register)"
+          class="w-full bg-slate-950/90 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-400/70" />
+        <input id="authEmail" type="email" placeholder="Email (e.g. demo@bharatiq.in)"
+          class="w-full bg-slate-950/90 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-400/70" />
+        <input id="authPassword" type="password" placeholder="Password (min 8 chars)"
+          class="w-full bg-slate-950/90 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-400/70" />
+        <div class="flex gap-2">
+          <button onclick="registerUser()" class="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-sm font-medium transition">
+            Register
+          </button>
+          <button onclick="loginUser()" class="flex-1 py-2.5 bg-emerald-400 hover:bg-emerald-300 text-slate-950 rounded-xl text-sm font-semibold transition">
+            Login
+          </button>
+        </div>
+        <p id="authMsg" class="text-xs text-slate-400 min-h-[1rem]"></p>
+      </div>
+
+      <div class="bg-slate-900/75 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-base font-semibold text-white">My Watchlist</h2>
+          <button onclick="loadWatchlist()" class="text-xs text-emerald-400 hover:underline">Refresh</button>
+        </div>
+        <div class="flex gap-2">
+          <input id="wlTicker" type="text" placeholder="Ticker (e.g. TCS)"
+            class="w-28 bg-slate-950/90 border border-slate-800 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-emerald-400/70" />
+          <input id="wlNotes" type="text" placeholder="Personal note..."
+            class="flex-1 bg-slate-950/90 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-400/70" />
+          <button onclick="addWatchlist()" class="px-4 py-2.5 bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-semibold rounded-xl text-sm transition">
+            Add
+          </button>
+        </div>
+        <div id="watchlistItems" class="space-y-2 text-sm text-slate-400">
+          Sign in to view and manage your watchlist.
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const METRIC_LABELS = {
+      roe_pct: { label: "Return on Equity (ROE)", suffix: "%" },
+      roa_pct: { label: "Return on Assets (ROA)", suffix: "%" },
+      roce_pct: { label: "Return on Capital Employed (ROCE)", suffix: "%" },
+      nim_pct: { label: "Net Interest Margin (NIM)", suffix: "%" },
+      casa_ratio_pct: { label: "CASA Ratio", suffix: "%" },
+      gnpa_pct: { label: "Gross NPA (GNPA)", suffix: "%" },
+      nnpa_pct: { label: "Net NPA (NNPA)", suffix: "%" },
+      car_pct: { label: "Capital Adequacy (CAR)", suffix: "%" },
+      operating_margin_pct: { label: "Operating Margin", suffix: "%" },
+      net_profit_margin_pct: { label: "Net Profit Margin", suffix: "%" },
+      debt_to_equity: { label: "Debt-to-Equity", suffix: "x" },
+    };
+
+    let allCompanies = [];
+    let currentFinancialData = null;
+    let financialsChartInstance = null;
+    let token = localStorage.getItem("bharatiq_token") || "";
+
+    function formatINR(val, unit = "CRORE") {
+      if (val === null || val === undefined || Number.isNaN(Number(val))) return "N/A";
+      const formatted = Number(val).toLocaleString("en-IN", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+      const shortUnit = unit === "CRORE" ? "Cr" : unit;
+      return `₹${formatted} ${shortUnit}`;
+    }
+
+    function formatMetric(key, val) {
+      if (val === null || val === undefined) return { label: key, text: "N/A" };
+      const meta = METRIC_LABELS[key] || { label: key.replaceAll("_", " "), suffix: "" };
+      const num = Number(val);
+      const formatted = Number.isFinite(num) ? `${num.toFixed(2)}${meta.suffix}` : String(val);
+      return { label: meta.label, text: formatted };
+    }
+
+    function switchTab(name) {
+      document.querySelectorAll(".tab-panel").forEach(p => p.classList.add("hidden"));
+      document.querySelectorAll(".tab-btn").forEach(b => {
+        b.classList.remove("border-emerald-400", "text-emerald-300", "bg-emerald-500/5");
+        b.classList.add("border-transparent", "text-slate-400");
+      });
+      document.getElementById(`panel-${name}`).classList.remove("hidden");
+      const active = document.getElementById(`tab-${name}`);
+      active.classList.add("border-emerald-400", "text-emerald-300", "bg-emerald-500/5");
+      active.classList.remove("border-transparent", "text-slate-400");
+
+      if (name === "compare") populateCompanyDropdowns();
+      if (name === "analyst") {
+        populateCompanyDropdowns();
+        loadAnalystSnapshot();
+      }
+      if (name === "watchlist" && token) loadWatchlist();
+    }
+
+    function populateCompanyDropdowns() {
+      if (!allCompanies.length) return;
+      const optionsHtml = allCompanies.map(c => {
+        const ticker = c.securities?.[0]?.ticker || c.display_name;
+        return `<option value="${ticker}">${c.display_name} (${ticker})</option>`;
+      }).join("");
+
+      const c1 = document.getElementById("compareCompany1");
+      const c2 = document.getElementById("compareCompany2");
+      const aSel = document.getElementById("analystTicker");
+
+      if (c1 && c2) {
+        const prev1 = c1.value;
+        const prev2 = c2.value;
+        c1.innerHTML = optionsHtml;
+        c2.innerHTML = optionsHtml;
+        if (prev1) c1.value = prev1;
+        else if (allCompanies.some(c => c.securities?.[0]?.ticker === "TCS")) c1.value = "TCS";
+
+        if (prev2) c2.value = prev2;
+        else if (allCompanies.some(c => c.securities?.[0]?.ticker === "INFY")) c2.value = "INFY";
+        else if (allCompanies.length > 1) c2.selectedIndex = 1;
+      }
+
+      if (aSel) {
+        const prevA = aSel.value;
+        aSel.innerHTML = optionsHtml;
+        if (prevA) aSel.value = prevA;
+        else if (allCompanies.some(c => c.securities?.[0]?.ticker === "TCS")) aSel.value = "TCS";
+      }
+    }
+
+    async function loadCompanies() {
+      const q = document.getElementById("companySearch").value.trim();
+      const url = q ? `/api/v1/companies?q=${encodeURIComponent(q)}` : "/api/v1/companies";
+      const res = await fetch(url);
+      const data = await res.json();
+      const list = Array.isArray(data) ? data : (data.items || []);
+      if (!q && list.length) {
+        allCompanies = list;
+        populateCompanyDropdowns();
+      }
+
+      const grid = document.getElementById("companyGrid");
+      if (!list.length) {
+        grid.innerHTML = `<p class="text-sm text-slate-400">No companies found.</p>`;
+        return;
+      }
+      grid.innerHTML = list.map(c => {
+        const ticker = c.securities?.[0]?.ticker || c.display_name;
+        return `
+          <div class="group bg-slate-900/75 border border-slate-800 hover:border-emerald-500/40 rounded-2xl p-5 flex flex-col justify-between gap-4 transition shadow-sm hover:shadow-lg hover:shadow-emerald-500/5">
+            <div>
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="font-semibold text-white text-base">${c.display_name}</h3>
+                <span class="text-xs font-mono px-2.5 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-300">${ticker}</span>
+              </div>
+              <p class="text-xs text-slate-400 mt-1.5 leading-relaxed">${c.industry || ""}</p>
+            </div>
+            <button onclick="loadFinancials('${ticker}')"
+              class="w-full py-2 rounded-xl bg-slate-800/90 group-hover:bg-emerald-500/15 group-hover:text-emerald-300 border border-slate-700/70 text-xs font-medium text-slate-200 transition">
+              View 5Y Financials & Graph →
+            </button>
+          </div>`;
+      }).join("");
+    }
+
+    function renderFinancialChart() {
+      const data = currentFinancialData;
+      const selectEl = document.getElementById("chartMetricSelect");
+      const canvas = document.getElementById("financialsChart");
+      if (!data || !data.periods || !data.periods.length || !canvas) return;
+
+      const sortedPeriods = [...data.periods].sort((a, b) => a.fiscal_year - b.fiscal_year);
+      const labels = sortedPeriods.map(p => `FY${p.fiscal_year}`);
+
+      const metricMap = new Map();
+      for (const p of sortedPeriods) {
+        for (const item of (p.line_items || [])) {
+          if (item.statement_type !== "banking_metrics") {
+            metricMap.set(item.metric_code, {
+              code: item.metric_code,
+              label: `${item.metric_label} (₹ ${p.unit || "CRORE"})`,
+              isRupee: true,
+            });
+          }
+        }
+        for (const [rk, rv] of Object.entries(p.ratios || {})) {
+          if (rv !== null && rv !== undefined) {
+            const m = formatMetric(rk, rv);
+            metricMap.set(`ratio:${rk}`, {
+              code: `ratio:${rk}`,
+              label: `${m.label} (${m.suffix || "ratio"})`,
+              isRupee: false,
+            });
+          }
+        }
+      }
+
+      const metrics = Array.from(metricMap.values());
+      if (!metrics.length) return;
+
+      const previousSelection = selectEl.value;
+      selectEl.innerHTML = metrics.map(m => `<option value="${m.code}">${m.label}</option>`).join("");
+
+      if (previousSelection && metricMap.has(previousSelection)) {
+        selectEl.value = previousSelection;
+      } else {
+        const preferred = ["net_profit", "revenue", "net_interest_income", "total_assets", "total_equity"];
+        const found = preferred.find(code => metricMap.has(code));
+        selectEl.value = found || metrics[0].code;
+      }
+
+      const chosen = metricMap.get(selectEl.value) || metrics[0];
+      const values = sortedPeriods.map(p => {
+        if (chosen.code.startsWith("ratio:")) {
+          const rKey = chosen.code.replace("ratio:", "");
+          const val = p.ratios?.[rKey];
+          return val !== null && val !== undefined ? Number(val) : null;
+        }
+        const match = (p.line_items || []).find(i => i.metric_code === chosen.code);
+        return match ? Number(match.value) : null;
+      });
+
+      document.getElementById("chartSubtitle").textContent = chosen.isRupee
+        ? `${data.display_name} — ${chosen.label} year-by-year`
+        : `${data.display_name} — ${chosen.label} year-by-year`;
+
+      if (financialsChartInstance) {
+        financialsChartInstance.destroy();
+      }
+
+      financialsChartInstance = new Chart(canvas, {
+        type: "bar",
+        data: {
+          labels,
+          datasets: [
+            {
+              label: chosen.label,
+              data: values,
+              backgroundColor: "rgba(16, 185, 129, 0.35)",
+              borderColor: "rgb(52, 211, 153)",
+              borderWidth: 2,
+              borderRadius: 8,
+            },
+          ],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { labels: { color: "#cbd5e1", font: { size: 12 } } },
+          },
+          scales: {
+            x: {
+              ticks: { color: "#94a3b8" },
+              grid: { color: "rgba(51, 65, 85, 0.35)" },
+            },
+            y: {
+              ticks: { color: "#94a3b8" },
+              grid: { color: "rgba(51, 65, 85, 0.35)" },
+            },
+          },
+        },
+      });
+    }
+
+    async function loadFinancials(identifier) {
+      const res = await fetch(`/api/v1/companies/${encodeURIComponent(identifier)}/financials?years=5`);
+      if (!res.ok) return alert("Financials not found.");
+      const data = await res.json();
+      currentFinancialData = data;
+
+      document.getElementById("finTitle").textContent = data.display_name;
+      document.getElementById("finDomain").textContent = `Accounting Domain: ${data.accounting_domain}`;
+
+      document.getElementById("finContent").innerHTML = data.periods.map(p => {
+        const items = p.line_items || [];
+        const rupeeItems = items.filter(i => i.statement_type !== "banking_metrics");
+        const bankingItems = items.filter(i => i.statement_type === "banking_metrics");
+
+        const groupedRupees = rupeeItems.reduce((acc, item) => {
+          const key = item.statement_type || "other";
+          if (!acc[key]) acc[key] = [];
+          acc[key].push(item);
+          return acc;
+        }, {});
+
+        const rupeeSectionsHtml = Object.keys(groupedRupees).length
+          ? `
+            <div class="mt-4 pt-4 border-t border-slate-800/80 space-y-3">
+              <div class="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Actual Statement Figures (₹ in ${p.unit || "CRORE"})
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                ${Object.entries(groupedRupees).map(([stmtType, list]) => `
+                  <div class="bg-slate-900/75 border border-slate-800/80 rounded-xl p-3.5">
+                    <div class="text-xs font-semibold text-sky-300 uppercase tracking-wider mb-2">
+                      ${stmtType.replaceAll("_", " ")}
+                    </div>
+                    <div class="space-y-1.5 text-xs">
+                      ${list.map(item => `
+                        <div class="flex items-center justify-between border-b border-slate-800/50 py-1.5">
+                          <span class="text-slate-300">${item.metric_label}</span>
+                          <span class="font-mono font-semibold text-white tabular-nums">
+                            ${formatINR(item.value, p.unit || "CRORE")}
+                          </span>
+                        </div>
+                      `).join("")}
+                    </div>
+                  </div>
+                `).join("")}
+              </div>
+            </div>`
+          : "";
+
+        const bankingMetricsHtml = bankingItems.length
+          ? `
+            <div class="mt-4 pt-4 border-t border-slate-800/80 space-y-2.5">
+              <div class="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Reported Banking Metrics
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                ${bankingItems.map(item => `
+                  <div class="bg-slate-900/70 border border-slate-800/70 rounded-xl p-3">
+                    <div class="text-xs text-slate-400">${item.metric_label}</div>
+                    <div class="font-mono text-sm text-sky-300 font-semibold tabular-nums mt-0.5">
+                      ${Number(item.value).toFixed(2)}%
+                    </div>
+                  </div>
+                `).join("")}
+              </div>
+            </div>`
+          : "";
+
+        return `
+          <div class="bg-slate-950/85 border border-slate-800/90 rounded-xl p-4 sm:p-5">
+            <div class="flex items-center justify-between mb-3">
+              <span class="font-semibold text-emerald-400 text-sm">FY${p.fiscal_year} • Period End: ${p.period_end_date}</span>
+              <span class="text-[11px] font-mono text-slate-400">${p.currency} ${p.unit}</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              ${Object.entries(p.ratios || {}).map(([k, v]) => {
+                const m = formatMetric(k, v);
+                return `
+                  <div class="bg-slate-900/80 border border-slate-800/70 rounded-xl p-3">
+                    <div class="text-xs text-slate-400">${m.label}</div>
+                    <div class="font-mono text-base text-white font-semibold tabular-nums mt-0.5">${m.text}</div>
+                  </div>`;
+              }).join("")}
+            </div>
+            ${rupeeSectionsHtml}
+            ${bankingMetricsHtml}
+          </div>`;
+      }).join("");
+
+      document.getElementById("financialsBox").classList.remove("hidden");
+      renderFinancialChart();
+      document.getElementById("financialsBox").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+
+    function selectComparisonPair(t1, t2) {
+      document.getElementById("compareCompany1").value = t1;
+      document.getElementById("compareCompany2").value = t2;
+      runComparison();
+    }
+
+    async function runComparison() {
+      const c1 = document.getElementById("compareCompany1").value;
+      const c2 = document.getElementById("compareCompany2").value;
+      const box = document.getElementById("compareResult");
+
+      if (!c1 || !c2) return;
+      if (c1 === c2) {
+        box.innerHTML = `<p class="text-amber-300 text-xs">Please choose two different companies to compare.</p>`;
+        return;
+      }
+
+      box.innerHTML = `<p class="text-xs text-slate-400">Fetching actual ₹ Crore figures...</p>`;
+
+      const [cmpRes, fin1Res, fin2Res] = await Promise.all([
+        fetch(`/api/v1/analytics/compare?tickers=${encodeURIComponent(`${c1},${c2}`)}`),
+        fetch(`/api/v1/companies/${encodeURIComponent(c1)}/financials?years=1`),
+        fetch(`/api/v1/companies/${encodeURIComponent(c2)}/financials?years=1`),
+      ]);
+
+      const cmpData = await cmpRes.json();
+      if (!cmpRes.ok) {
+        box.innerHTML = `<p class="text-rose-400 text-xs">Error: ${cmpData.detail}</p>`;
+        return;
+      }
+
+      const fin1 = fin1Res.ok ? await fin1Res.json() : null;
+      const fin2 = fin2Res.ok ? await fin2Res.json() : null;
+      const p1 = fin1?.periods?.[0];
+      const p2 = fin2?.periods?.[0];
+
+      const map1 = new Map((p1?.line_items || []).filter(i => i.statement_type !== "banking_metrics").map(i => [i.metric_code, i]));
+      const map2 = new Map((p2?.line_items || []).filter(i => i.statement_type !== "banking_metrics").map(i => [i.metric_code, i]));
+
+      const allCodes = Array.from(new Set([...map1.keys(), ...map2.keys()]));
+      const unit = p1?.unit || p2?.unit || "CRORE";
+
+      box.innerHTML = `
+        <div class="flex items-center justify-between flex-wrap gap-2 mb-3">
+          <span class="text-xs font-semibold text-emerald-400">
+            FY${p1?.fiscal_year || cmpData.fiscal_year} • Domain: ${String(cmpData.accounting_domain || "").toUpperCase()} • Actual ₹ ${unit}
+          </span>
+        </div>
+
+        <div class="overflow-x-auto bg-slate-950/90 border border-slate-800 rounded-xl">
+          <table class="w-full text-left border-collapse text-xs sm:text-sm">
+            <thead>
+              <tr class="border-b border-slate-800 bg-slate-900/80 text-slate-300">
+                <th class="py-3 px-4 font-semibold">Line Item (₹ ${unit})</th>
+                <th class="py-3 px-4 font-semibold text-right text-emerald-300">${fin1?.display_name || c1}</th>
+                <th class="py-3 px-4 font-semibold text-right text-sky-300">${fin2?.display_name || c2}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${allCodes.map(code => {
+                const item1 = map1.get(code);
+                const item2 = map2.get(code);
+                const label = item1?.metric_label || item2?.metric_label || code.replaceAll("_", " ");
+                return `
+                  <tr class="border-b border-slate-800/60 hover:bg-slate-900/40 transition">
+                    <td class="py-2.5 px-4 text-slate-300">${label}</td>
+                    <td class="py-2.5 px-4 text-right font-mono font-semibold text-white tabular-nums">
+                      ${item1 ? formatINR(item1.value, unit) : "N/A"}
+                    </td>
+                    <td class="py-2.5 px-4 text-right font-mono font-semibold text-white tabular-nums">
+                      ${item2 ? formatINR(item2.value, unit) : "N/A"}
+                    </td>
+                  </tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>`;
+    }
+
+    function setAnalystPrompt(promptText) {
+      document.getElementById("analystQuestion").value = promptText;
+    }
+
+    async function loadAnalystSnapshot() {
+      const ticker = document.getElementById("analystTicker").value;
+      const grid = document.getElementById("analystSnapshotGrid");
+      const badge = document.getElementById("analystMetaBadge");
+      if (!ticker) return;
+
+      const res = await fetch(`/api/v1/companies/${encodeURIComponent(ticker)}/financials?years=1`);
+      if (!res.ok) {
+        grid.innerHTML = `<span class="text-slate-500">No filing snapshot available.</span>`;
+        return;
+      }
+      const data = await res.json();
+      const latest = data.periods?.[0];
+      badge.textContent = `${data.display_name} • ${String(data.accounting_domain || "").toUpperCase()} • FY${latest?.fiscal_year || ""}`;
+
+      const rupeeItems = (latest?.line_items || []).filter(i => i.statement_type !== "banking_metrics").slice(0, 4);
+      if (!rupeeItems.length) {
+        grid.innerHTML = `<span class="text-slate-500">No rupee line items found for latest period.</span>`;
+        return;
+      }
+
+      grid.innerHTML = rupeeItems.map(item => `
+        <div class="bg-slate-900/80 border border-slate-800/80 rounded-lg p-3">
+          <div class="text-[11px] text-slate-400 truncate">${item.metric_label}</div>
+          <div class="font-mono text-sm font-semibold text-emerald-300 tabular-nums mt-0.5">
+            ${formatINR(item.value, latest.unit || "CRORE")}
+          </div>
+        </div>
+      `).join("");
+    }
+
+    async function askAnalyst() {
+      const identifier = document.getElementById("analystTicker").value.trim();
+      const question = document.getElementById("analystQuestion").value.trim();
+      const box = document.getElementById("analystResult");
+      box.classList.remove("hidden");
+      box.innerHTML = `<p class="text-xs text-slate-400">Analyzing verified filings...</p>`;
+      const res = await fetch("/api/v1/analyst/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ identifier, question, years: 5 })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        box.innerHTML = `<p class="text-rose-400 text-sm">${data.detail}</p>`;
+        return;
+      }
+      const badge = data.guardrail_triggered
+        ? `<span class="text-xs px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300">Guardrail Triggered</span>`
+        : `<span class="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">Provider: ${data.provider}</span>`;
+      const yearsInfo = Array.isArray(data.context_years) && data.context_years.length
+        ? `<span class="text-[11px] font-mono text-slate-400">Context: FY${data.context_years.join(", FY")}</span>`
+        : "";
+      box.innerHTML = `
+        <div class="flex items-center justify-between flex-wrap gap-2 border-b border-slate-800/80 pb-2.5">
+          <div class="flex items-center gap-2">
+            ${badge}
+            <span class="text-xs font-semibold text-white">${data.display_name || identifier}</span>
+          </div>
+          ${yearsInfo}
+        </div>
+        <div class="whitespace-pre-wrap text-sm text-slate-200 leading-relaxed pt-1">${data.answer}</div>`;
+    }
+
+    async function registerUser() {
+      const full_name = document.getElementById("authName").value.trim();
+      const email = document.getElementById("authEmail").value.trim();
+      const password = document.getElementById("authPassword").value;
+      const res = await fetch("/api/v1/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, full_name, password })
+      });
+      const data = await res.json();
+      document.getElementById("authMsg").textContent = res.ok
+        ? `Registered ${data.email}! Now click Login.`
+        : `Error: ${data.detail}`;
+    }
+
+    async function loginUser() {
+      const email = document.getElementById("authEmail").value.trim();
+      const password = document.getElementById("authPassword").value;
+      const body = new URLSearchParams({ username: email, password });
+      const res = await fetch("/api/v1/auth/login", { method: "POST", body });
+      const data = await res.json();
+      if (!res.ok) {
+        document.getElementById("authMsg").textContent = `Error: ${data.detail}`;
+        return;
+      }
+      token = data.access_token;
+      localStorage.setItem("bharatiq_token", token);
+      document.getElementById("authMsg").textContent = "Logged in successfully!";
+      await refreshAuthStatus();
+      await loadWatchlist();
+    }
+
+    function logout() {
+      token = "";
+      localStorage.removeItem("bharatiq_token");
+      document.getElementById("authStatus").textContent = "Not signed in";
+      document.getElementById("logoutBtn").classList.add("hidden");
+      document.getElementById("watchlistItems").innerHTML = "Sign in to view and manage your watchlist.";
+    }
+
+    async function refreshAuthStatus() {
+      if (!token) return;
+      const res = await fetch("/api/v1/auth/me", { headers: { Authorization: `Bearer ${token}` } });
+      if (!res.ok) return logout();
+      const user = await res.json();
+      document.getElementById("authStatus").textContent = `Signed in as ${user.full_name}`;
+      document.getElementById("logoutBtn").classList.remove("hidden");
+    }
+
+    async function loadWatchlist() {
+      if (!token) return;
+      const res = await fetch("/api/v1/watchlists", { headers: { Authorization: `Bearer ${token}` } });
+      const box = document.getElementById("watchlistItems");
+      if (!res.ok) {
+        box.innerHTML = `<p class="text-rose-400">Please log in again.</p>`;
+        return;
+      }
+      const data = await res.json();
+      if (!data.items.length) {
+        box.innerHTML = `<p class="text-slate-400">Your watchlist is empty. Add TCS or HDFCBANK above!</p>`;
+        return;
+      }
+      box.innerHTML = data.items.map(item => `
+        <div class="bg-slate-950/90 border border-slate-800 rounded-xl p-3.5 flex items-center justify-between">
+          <div>
+            <div class="font-semibold text-white">${item.display_name} <span class="text-xs text-slate-400">(${item.sector})</span></div>
+            ${item.notes ? `<div class="text-xs text-slate-400 mt-0.5">${item.notes}</div>` : ""}
+          </div>
+          <button onclick="removeWatchlist('${item.company_id}')" class="text-xs text-rose-400 hover:underline">Remove</button>
+        </div>`).join("");
+    }
+
+    async function addWatchlist() {
+      if (!token) return alert("Please login first.");
+      const identifier = document.getElementById("wlTicker").value.trim();
+      const notes = document.getElementById("wlNotes").value.trim() || null;
+      const res = await fetch("/api/v1/watchlists", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ identifier, notes })
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.detail);
+      document.getElementById("wlTicker").value = "";
+      document.getElementById("wlNotes").value = "";
+      await loadWatchlist();
+    }
+
+    async function removeWatchlist(identifier) {
+      await fetch(`/api/v1/watchlists/${encodeURIComponent(identifier)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      await loadWatchlist();
+    }
+
+    loadCompanies();
+    refreshAuthStatus();
+  </script>
+</body>
+</html>
