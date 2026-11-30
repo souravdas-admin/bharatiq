@@ -14,4 +14,4 @@ COPY src ./src
 ENV PYTHONPATH=/app/src
 EXPOSE 8000
 
-CMD ["sh", "-c", "uv run alembic upgrade head && uv run python -m bharatiq.scripts.seed_mvp && uv run uvicorn bharatiq.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "-c", "uv run alembic upgrade head && uv run python -m bharatiq.scripts.seed_mvp && uv run python -m bharatiq.scripts.seed_financials && uv run uvicorn bharatiq.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
